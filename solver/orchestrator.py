@@ -5,10 +5,10 @@ More complex orchestrators will feed forward a last iterations states as the ini
 or run the algorithm on different sets of observations, to find the best performing model. 
 """
 
-from data_processor import DataProcessor, DataInterpreter, DataLoader, Observations
-from algorithm_solver import AlgorithmSolver, Result
-from evaluator import Evaluator
-from writer import Writer, Experiment
+from solver.data_processor import DataProcessor, DataInterpreter, DataLoader, Observations
+from solver.algorithm_solver import AlgorithmSolver, Result
+from solver.evaluator import Evaluator
+from solver.writer import Writer, Experiment
 
 
 class Orchestrator:
@@ -25,10 +25,13 @@ class Orchestrator:
         self.solver = solver
         self.evaluator = evaluator
         self.writer = writer
-    
+
     def orchestrate(self) -> None:
-        observations: Observations = self.data_processor.process_data()
+        observations: Observations | list[Observations] = self.data_processor.process_data()
+        # For simplicity we will keep the set of observations set to 1.
+        if isinstance(observations, list):
+            observations = observations[0]
         result: Result = self.solver.solve(observations)
-        evaluation: float = self.evaluator.evaluate(result)
+        evaluation: float = self.evaluator.evaluate(observations, result)
         self.writer.save_experiment(Experiment(observations, result, evaluation))
         

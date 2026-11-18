@@ -22,13 +22,8 @@ class Observations:
 
 # Here is an abstract class for an interpreter, you use this to perform heuristics to transform the data into observations.
 class DataInterpreter:
-    def interpret(data: list[pd.DataFrame]) -> Observations:
-        raise NotImplemented
-
-# For the case where we may have multiple sets of observations
-# class MultiObservationInterpreter:
-#     def interpret(data: list[pd.DataFrame]) -> list[Observations]:
-#         raise NotImplemented
+    def interpret(self, data: list[pd.DataFrame]) -> Observations | list[Observations]:
+        raise NotImplementedError
 
 
 # This abstract data loader will allow you to pick and choose from different files if correlation is needed for an experiment.
@@ -39,7 +34,7 @@ class DataLoader:
 
     # Using the file names relevant and the path to the data, load the data into varios pd.Dataframe objects
     # I would suggest universally loading as data frames, and handling the transformation into numpy downstream.
-    def load_dataframes(self) -> list[pd.DataFrame]:
+    def _load_dataframes(self) -> list[pd.DataFrame]:
         raise NotImplementedError
 
     # Download the data and store it in the directory. 
@@ -50,10 +45,10 @@ class DataLoader:
 
     # Intermediate handler to check if the data is already loaded.
     def load_dataframes(self) -> list[pd.DataFrame]:
-        if not self.path.exists():
+        if not self.data_path.exists():
             self.fetch_data()
-            assert self.path.exists()
-        return self.load_dataframes()
+            assert self.data_path.exists()
+        return self._load_dataframes()
 
 
 class DataProcessor:
@@ -62,6 +57,6 @@ class DataProcessor:
         self.loader = loader
 
     def process_data(self) -> Observations | list[Observations]:
-        dataframes = self.load_dataframes(self)
+        dataframes = self.loader.load_dataframes()
         return self.interpreter.interpret(dataframes)
     
