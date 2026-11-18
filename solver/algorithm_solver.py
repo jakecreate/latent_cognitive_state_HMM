@@ -1,5 +1,5 @@
 # The algorithm Solver, will take a set of observations, and a prospective model size n and return the final State transition matrix (nxn), and observation matrix (nxd)
-from data_processor import Observations
+from solver.data_processor import Observations
 from dataclasses import dataclass
 import numpy as np
 from typing import Optional
@@ -16,8 +16,7 @@ class Result:
 class AlgorithmSolver:
     def __init__(self, n: int):
         self.n = n
-        self.result
 
-    def solve(self, observations: Observations, result: Optional[Result]) -> Result:
+    def solve(self, observations: Observations, result: Optional[Result] = None) -> Result:
         raise NotImplementedError
 

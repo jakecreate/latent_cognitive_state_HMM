@@ -8,7 +8,7 @@ import pandas as pd
 from pathlib import Path
 
 class ExampleInterpreter(DataInterpreter):
-    def interpret(dataframes: list[pd.DataFrame]) -> Observations:
+    def interpret(self, dataframes: list[pd.DataFrame]) -> Observations:
         primary_dataframe = dataframes[0]
         T = len(primary_dataframe[0])
         labels = ["active", "sleepy", "something"]
@@ -21,7 +21,7 @@ class ExampleEvaluator(Evaluator):
 
 FILE_NAMES = ["data_file_1.csv", "data_file_2.csv"]
 
-if __name__ == "main":
+if __name__ == "__main__":
     orchestrator = Orchestrator(
         loader=DataLoader(
             file_names= FILE_NAMES
@@ -32,5 +32,5 @@ if __name__ == "main":
         writer=Writer(
             Path("experiment_data/")
         ),
-        n=10
     )
+    orchestrator.orchestrate()
