@@ -3,7 +3,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import math
 
-class ObservationGenerator_4: # because its fixed to 4 observations
+class ObservationGenerator:
     
     def __init__(self, dataset_dir, bin_size, minimum_duration, stationary_thresh=0.8, leftover_thresh=0.5):
         '''
@@ -210,7 +210,7 @@ class ObservationGenerator_4: # because its fixed to 4 observations
         return props
 
 if __name__ == '__main__':
-    obs_generator = ObservationGenerator_4(
+    obs_generator = ObservationGenerator(
         dataset_dir='../dataset',
         bin_size=15,
         minimum_duration=30

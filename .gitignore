@@ -12,6 +12,6 @@ wheels/
 # Dataset
 dataset/
 
-.DS_Store/
+.DS_Store
 .python-version
 .vscode/
