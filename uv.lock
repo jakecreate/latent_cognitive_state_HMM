@@ -978,7 +978,7 @@ wheels = [
 ]
 
 [[package]]
-name = "markovian-focus-detection"
+name = "markovian-attention-spanners"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
