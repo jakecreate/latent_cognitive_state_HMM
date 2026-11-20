@@ -3,12 +3,17 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import math
 from pathlib import Path
-
+from typing import Optional
+from datetime import datetime
 from solver.data_processor import DataProcessor, Observations
+
+
+N_USERS = 60
+
 
 class ObservationGenerator(DataProcessor):
     
-    def __init__(self, dataset_dir, bin_size, minimum_duration, user_id, n_obs,stationary_thresh=0.8, leftover_thresh=0.5):
+    def __init__(self, dataset_dir, bin_size, minimum_duration, n_obs,stationary_thresh=0.8, leftover_thresh=0.5):
         '''
         dataset_dir: relative directory of dataset (do not add / in the end of the dir)
         bin_size: size of observation unit in minutes
@@ -20,7 +25,6 @@ class ObservationGenerator(DataProcessor):
         self.prop_station = stationary_thresh
         self.sec_duration = minimum_duration*60
         self.leftover_thresh = leftover_thresh
-        self.user_id = user_id
         self.n_obs = n_obs
         self.u_wifi_locs, self.u_actvtys, self.u_phonelocks = self._load_data()
         self.academic_locs = [
@@ -67,18 +71,18 @@ class ObservationGenerator(DataProcessor):
         ]
         
 
-    def generate_observations_proportion(self):
+    def generate_observations_proportion(self, user_id):
         '''
         user_id: values 00 through 60 (though there are missing ones)
         '''
-        print(self.u_wifi_locs)
+        # print(self.u_wifi_locs)
         study_sessions = self._generate_study_sessions(
-            loc_df=self.u_wifi_locs[self.user_id],
-            actvy_df=self.u_actvtys[self.user_id],
+            loc_df=self.u_wifi_locs[user_id],
+            actvy_df=self.u_actvtys[user_id],
             sec_duration=self.sec_duration,
             prop_station=self.prop_station
         )
-        p_locked_df = self.u_phonelocks[self.user_id]
+        p_locked_df = self.u_phonelocks[user_id]
         return self._generate_oberservations(study_sessions, p_locked_df)
 
     def generate_observations_encoded(self) -> list[Observations]:
@@ -98,46 +102,51 @@ class ObservationGenerator(DataProcessor):
         returns:
             list of observation sequences representing an academic session
         '''
-        user_obs_prop = self.generate_observations_proportion()
+        
 
 
         obeservations = []
         if self.n_obs == 3:
-            labels = ["0% activity", "between activity", "100% activity"]
-            for seq_props in user_obs_prop:
-                arr = np.array(seq_props)
-                mask = np.where(arr == 1)[0]
-                if mask.size != 0:
-                    arr[mask] = 2
-                mask = np.where((arr != 0) & (arr != 2))[0]
-                if mask.size != 0:
-                    arr[mask] = 1
-                obeservations.append(Observations(arr.tolist(), self.n_obs, labels))
-            return obeservations
+            for user_id in range(N_USERS):
+                user_obs_prop = self.generate_observations_proportion(user_id)
+                labels = ["0% activity", "between activity", "100% activity"]
+                for seq_props in user_obs_prop:
+                    arr = np.array(seq_props)
+                    mask = np.where(arr == 1)[0]
+                    if mask.size != 0:
+                        arr[mask] = 2
+                    mask = np.where((arr != 0) & (arr != 2))[0]
+                    if mask.size != 0:
+                        arr[mask] = 1
+                    obeservations.append(Observations(arr.tolist(), self.n_obs, labels, metadata={"user_id": user_id}))
+                return obeservations
 
         labels = ["0% activity", "<= 50% activity", "> 50% activity" , "100% activity"]
-        for seq_props in user_obs_prop:
-            arr = np.array(seq_props)
+        for user_id in range(N_USERS):
+            user_obs_prop = self.generate_observations_proportion(user_id)
+            for seq_props in user_obs_prop:
+                
+                arr = np.array(seq_props)
 
-            is_none = arr == 0
-            below_half = arr <= 0.5
-            above_half = arr > 0.5
-            is_full = arr == 1
+                is_none = arr == 0
+                below_half = arr <= 0.5
+                above_half = arr > 0.5
+                is_full = arr == 1
 
-            if is_full.size != 0:
-                if above_half.size != 0:
-                    arr[~is_full & above_half] = 2
-                arr[is_full] = 3
-            if is_none.size != 0:
-                if below_half.size != 0:
-                    arr[~is_none & below_half] = 1
-                arr[is_none] = 0
+                if is_full.size != 0:
+                    if above_half.size != 0:
+                        arr[~is_full & above_half] = 2
+                    arr[is_full] = 3
+                if is_none.size != 0:
+                    if below_half.size != 0:
+                        arr[~is_none & below_half] = 1
+                    arr[is_none] = 0
 
-            obeservations.append(Observations(arr.tolist(), self.n_obs, labels))
+                obeservations.append(Observations(arr.tolist(), self.n_obs, labels, metadata={"user_id": user_id}))
         return obeservations
 
 
-    def process_data(self) -> Observations | list[Observations]:
+    def process_data(self) -> Observations | list[Observations] :
         return self.generate_observations_encoded()
 
     def _load_data(self):

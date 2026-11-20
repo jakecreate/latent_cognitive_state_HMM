@@ -9,7 +9,7 @@ The Data Interpreter transform the loaded data and will represent the data as ob
 """
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 from abc import abstractmethod
 
 @dataclass
@@ -17,8 +17,7 @@ class Observations:
     observations: list[int] # Tx1 observations array, for now, we will simplify to say they are just integer representations of some set.
     dimensions: int # Dimension of the possible observations set eg {0, 1, 2, 3} has dimension = 4
     descriptions: Optional[list[str]] # If we want to interpret results later we can label what we mean by each integer as labels. 
-
-
+    metadata: dict[str, Any]
 
 class DataProcessor:
     @abstractmethod
