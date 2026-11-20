@@ -3,7 +3,9 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import math
 
-class ObservationGenerator:
+from solver.data_processor import DataProcessor, Observations
+
+class ObservationGenerator(DataProcessor):
     
     def __init__(self, dataset_dir, bin_size, minimum_duration, stationary_thresh=0.8, leftover_thresh=0.5):
         '''
@@ -75,6 +77,10 @@ class ObservationGenerator:
         )
         p_locked_df = self.u_phonelocks[user_id]
         return self._generate_oberservations(study_sessions, p_locked_df)
+
+    def process_data(self) -> Observations | list[Observations]:
+        #TODO IMplement this
+        raise NotImplementedError
 
     def _load_data(self):
         u_wifi_locs = [] 

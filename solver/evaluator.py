@@ -11,3 +11,4 @@ from solver.algorithm_solver import Result
 class Evaluator:
     def evaluate(self, observations: Observations | list[Observations], results: Result) -> float:
         raise NotImplementedError
+
