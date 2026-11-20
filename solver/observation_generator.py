@@ -2,12 +2,18 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import math
-
+from pathlib import Path
+from typing import Optional
+from datetime import datetime
 from solver.data_processor import DataProcessor, Observations
+
+
+N_USERS = 60
+
 
 class ObservationGenerator(DataProcessor):
     
-    def __init__(self, dataset_dir, bin_size, minimum_duration, stationary_thresh=0.8, leftover_thresh=0.5):
+    def __init__(self, dataset_dir, bin_size, minimum_duration, n_obs,stationary_thresh=0.8, leftover_thresh=0.5):
         '''
         dataset_dir: relative directory of dataset (do not add / in the end of the dir)
         bin_size: size of observation unit in minutes
@@ -19,7 +25,7 @@ class ObservationGenerator(DataProcessor):
         self.prop_station = stationary_thresh
         self.sec_duration = minimum_duration*60
         self.leftover_thresh = leftover_thresh
-
+        self.n_obs = n_obs
         self.u_wifi_locs, self.u_actvtys, self.u_phonelocks = self._load_data()
         self.academic_locs = [
             # libraries & dedicated wtudy centers
@@ -69,6 +75,7 @@ class ObservationGenerator(DataProcessor):
         '''
         user_id: values 00 through 60 (though there are missing ones)
         '''
+        # print(self.u_wifi_locs)
         study_sessions = self._generate_study_sessions(
             loc_df=self.u_wifi_locs[user_id],
             actvy_df=self.u_actvtys[user_id],
@@ -78,7 +85,7 @@ class ObservationGenerator(DataProcessor):
         p_locked_df = self.u_phonelocks[user_id]
         return self._generate_oberservations(study_sessions, p_locked_df)
 
-    def generate_observations_encoded(self, user_id, n_obs) -> list[list]:
+    def generate_observations_encoded(self) -> list[Observations]:
         '''
         parameters:
             user_id: values 00 through 60 (though there are missing ones)
@@ -95,25 +102,30 @@ class ObservationGenerator(DataProcessor):
         returns:
             list of observation sequences representing an academic session
         '''
-
-        u_id = user_id
-        user_obs_prop = self.generate_observations_proportion(user_id=u_id)
+        
 
 
-        encoded_sequences = []
-        if n_obs == 3:
+        obeservations = []
+        if self.n_obs == 3:
+            for user_id in range(N_USERS):
+                user_obs_prop = self.generate_observations_proportion(user_id)
+                labels = ["0% activity", "between activity", "100% activity"]
+                for seq_props in user_obs_prop:
+                    arr = np.array(seq_props)
+                    mask = np.where(arr == 1)[0]
+                    if mask.size != 0:
+                        arr[mask] = 2
+                    mask = np.where((arr != 0) & (arr != 2))[0]
+                    if mask.size != 0:
+                        arr[mask] = 1
+                    obeservations.append(Observations(arr.tolist(), self.n_obs, labels, metadata={"user_id": user_id}))
+                return obeservations
+
+        labels = ["0% activity", "<= 50% activity", "> 50% activity" , "100% activity"]
+        for user_id in range(N_USERS):
+            user_obs_prop = self.generate_observations_proportion(user_id)
             for seq_props in user_obs_prop:
-                arr = np.array(seq_props)
-                mask = np.where(arr == 1)[0]
-                if mask.size != 0:
-                    arr[mask] = 2
-                mask = np.where((arr != 0) & (arr != 2))[0]
-                if mask.size != 0:
-                    arr[mask] = 1
-                encoded_sequences.append(arr)
-
-        elif n_obs == 4:
-            for seq_props in user_obs_prop:
+                
                 arr = np.array(seq_props)
 
                 is_none = arr == 0
@@ -130,14 +142,12 @@ class ObservationGenerator(DataProcessor):
                         arr[~is_none & below_half] = 1
                     arr[is_none] = 0
 
-                encoded_sequences.append(arr.tolist())
+                obeservations.append(Observations(arr.tolist(), self.n_obs, labels, metadata={"user_id": user_id}))
+        return obeservations
 
-        return encoded_sequences
 
-
-    def process_data(self) -> Observations | list[Observations]:
-        #TODO IMplement this
-        raise NotImplementedError
+    def process_data(self) -> Observations | list[Observations] :
+        return self.generate_observations_encoded()
 
     def _load_data(self):
         u_wifi_locs = [] 
@@ -272,14 +282,18 @@ class ObservationGenerator(DataProcessor):
     
         return props
 
+ROOT = Path(__file__).resolve().parents[1]
+
 if __name__ == '__main__':
     obs_generator = ObservationGenerator(
-        dataset_dir='../dataset',
+        dataset_dir=str(ROOT / "dataset"),
         bin_size=15,
-        minimum_duration=30
+        minimum_duration=30,
+        user_id=2, 
+        n_obs=3
     )
 
-    user_obs_prop = obs_generator.generate_observations_encoded(user_id=7, n_obs=3)
+    user_obs_prop = obs_generator.generate_observations_encoded()
     for row in user_obs_prop:
         # each row in an "academic" session broken into the bin size squences
         print(row)

@@ -10,5 +10,6 @@ from solver.algorithm_solver import Result
 
 class Evaluator:
     def evaluate(self, observations: Observations | list[Observations], results: Result) -> float:
+        user_id = observations[0].metadata["user_id"]
         raise NotImplementedError
 
