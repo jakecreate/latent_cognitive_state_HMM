@@ -11,7 +11,9 @@ orchestrator = Orchestrator(
     processor=ObservationGenerator(
         dataset_dir=str(ROOT / "dataset"),
         bin_size=15,
-        minimum_duration=1,
+        minimum_duration=30,
+        user_id=2, 
+        n_obs=3
     ),
     solver=AlgorithmSolver(n=10),
     evaluator=Evaluator(),
