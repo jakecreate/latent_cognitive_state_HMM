@@ -78,6 +78,63 @@ class ObservationGenerator(DataProcessor):
         p_locked_df = self.u_phonelocks[user_id]
         return self._generate_oberservations(study_sessions, p_locked_df)
 
+    def generate_observations_encoded(self, user_id, n_obs) -> list[list]:
+        '''
+        parameters:
+            user_id: values 00 through 60 (though there are missing ones)
+            n_obs: 
+                - 3 if bins are "small"
+                    - 0: 0% activity
+                    - 1: between activity
+                    - 2: 100% activity
+                - 4 if bins are "larger"
+                    - 0: 0% activity
+                    - 1: <= 50% activity
+                    - 2: > 50% activity
+                    - 3: 100% activity
+        returns:
+            list of observation sequences representing an academic session
+        '''
+
+        u_id = user_id
+        user_obs_prop = self.generate_observations_proportion(user_id=u_id)
+
+
+        encoded_sequences = []
+        if n_obs == 3:
+            for seq_props in user_obs_prop:
+                arr = np.array(seq_props)
+                mask = np.where(arr == 1)[0]
+                if mask.size != 0:
+                    arr[mask] = 2
+                mask = np.where((arr != 0) & (arr != 2))[0]
+                if mask.size != 0:
+                    arr[mask] = 1
+                encoded_sequences.append(arr)
+
+        elif n_obs == 4:
+            for seq_props in user_obs_prop:
+                arr = np.array(seq_props)
+
+                is_none = arr == 0
+                below_half = arr <= 0.5
+                above_half = arr > 0.5
+                is_full = arr == 1
+
+                if is_full.size != 0:
+                    if above_half.size != 0:
+                        arr[~is_full & above_half] = 2
+                    arr[is_full] = 3
+                if is_none.size != 0:
+                    if below_half.size != 0:
+                        arr[~is_none & below_half] = 1
+                    arr[is_none] = 0
+
+                encoded_sequences.append(arr.tolist())
+
+        return encoded_sequences
+
+
     def process_data(self) -> Observations | list[Observations]:
         #TODO IMplement this
         raise NotImplementedError
@@ -221,12 +278,10 @@ if __name__ == '__main__':
         bin_size=15,
         minimum_duration=30
     )
-    # each row in an "academic" session broken into the bin size squences
-    u_id=7
-    user_observations_in_proportions = obs_generator.generate_observations_proportion(user_id=u_id)
-    print(f'This is the sequence of academic session for user #{u_id}')
-    for i, sequence in enumerate(user_observations_in_proportions):
-        print(f'sequence#{i+1}: {sequence}')
 
+    user_obs_prop = obs_generator.generate_observations_encoded(user_id=7, n_obs=3)
+    for row in user_obs_prop:
+        # each row in an "academic" session broken into the bin size squences
+        print(row)
 
 
