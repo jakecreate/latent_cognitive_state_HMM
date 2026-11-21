@@ -16,9 +16,9 @@ from abc import abstractmethod
 class Observation:
     observations: list[int] # Tx1 observations array, for now, we will simplify to say they are just integer representations of some set.
     dimensions: int # Dimension of the possible observations set eg {0, 1, 2, 3} has dimension = 4
-    descriptions: Optional[list[str]] # If we want to interpret results later we can label what we mean by each integer as labels. 
-    testing: bool = False # Whether this observation set is purely for testing or training the model. Default is training, we will later designate random choices for testing and evaluating
+    descriptions: Optional[list[str]] # If we want to interpret results later we can label what we mean by each integer as labels.
     metadata: dict[str, Any]
+    testing: bool = False # Whether this observation set is purely for testing or training the model. Default is training, we will later designate random choices for testing and evaluating
 
 class DataProcessor:
     @abstractmethod

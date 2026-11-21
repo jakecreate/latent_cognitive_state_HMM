@@ -13,58 +13,16 @@ Only numpy is required.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, fields
 from typing import Any, Callable, Optional
 
 import numpy as np
 
 from solver.data_processor import Observation
-from solver.algorithm_solver import Result
+from solver.algorithm_solver import AlgorithmSolver, Result
 
 
 # ---------------------------------------------------------------- helpers
-
-def _as_list(observations: Observation | list[Observation]) -> list[Observation]:
-    return observations if isinstance(observations, list) else [observations]
-
-
-def _symbols(obs: Observation) -> np.ndarray:
-    return np.rint(np.asarray(obs.observations, dtype=float).ravel()).astype(int)
-
-
-def _forward(seq: np.ndarray, A: np.ndarray, B: np.ndarray, pi: np.ndarray):
-    """Scaled forward pass. Returns filtered alpha (T,n) and scale factors c (T,); log P(O)=sum(log c)."""
-    T, n = seq.size, A.shape[0]
-    alpha = np.zeros((T, n))
-    c = np.zeros(T)
-    a = pi * B[:, seq[0]]
-    c[0] = a.sum()
-    alpha[0] = a / c[0]
-    for t in range(1, T):
-        a = (alpha[t - 1] @ A) * B[:, seq[t]]
-        c[t] = a.sum()
-        alpha[t] = a / c[t]
-    return alpha, c
-
-
-def viterbi(seq: np.ndarray, A: np.ndarray, B: np.ndarray, pi: np.ndarray) -> np.ndarray:
-    """Most likely hidden state path (log space)."""
-    T, n = seq.size, A.shape[0]
-    with np.errstate(divide="ignore"):
-        lA, lB, lpi = np.log(A), np.log(B), np.log(pi)
-    delta = np.zeros((T, n))
-    psi = np.zeros((T, n), dtype=int)
-    delta[0] = lpi + lB[:, seq[0]]
-    for t in range(1, T):
-        scores = delta[t - 1][:, None] + lA  # (from, to)
-        psi[t] = scores.argmax(axis=0)
-        delta[t] = scores.max(axis=0) + lB[:, seq[t]]
-    path = np.zeros(T, dtype=int)
-    path[-1] = delta[-1].argmax()
-    for t in range(T - 2, -1, -1):
-        path[t] = psi[t + 1, path[t + 1]]
-    return path
-
 
 def roc_auc_binary(y_true: np.ndarray, score: np.ndarray) -> float:
     """AUC via the Mann-Whitney rank statistic (ties get average rank). NaN if only one class present."""
@@ -122,59 +80,73 @@ def classification_metrics(y_true: np.ndarray, probs: np.ndarray) -> dict[str, A
 
 @dataclass
 class Evaluation:
-    """Everything the evaluator knows about one (model, observations) pair."""
-    log_likelihood: float                 # total log P(O | model) over all sequences
-    n_symbols: int                        # total number of observed symbols
-    ll_per_symbol: float                  # log_likelihood / n_symbols  (comparable across datasets sizes)
-    perplexity: float                     # exp(-ll_per_symbol); "effective number of choices" per step
-    n_params: int                         # free parameters of the model
-    aic: float                            # 2k - 2 LL   (lower is better)
-    bic: float                            # k ln(N) - 2 LL (lower is better)
-    prediction: dict[str, Any] = field(default_factory=dict)       # one-step-ahead classification metrics
-    baselines: dict[str, dict] = field(default_factory=dict)       # same metrics for marginal / bigram baselines
-    states: dict[str, Any] = field(default_factory=dict)           # viterbi occupancy + dwell times
+    """Shared printing for a local or global score. Every field is shown as stored."""
+
+    def metrics(self) -> dict[str, Any]:
+        """Scalar fields, in declaration order. These are the values a plot can draw."""
+        return {
+            item.name: getattr(self, item.name)
+            for item in fields(self)
+            if isinstance(getattr(self, item.name), (int, float)) and not isinstance(getattr(self, item.name), bool)
+        }
+
+    def labeled(self) -> str:
+        return "  ".join(f"{name} {value}" for name, value in self.metrics().items())
 
     def summary(self) -> str:
-        p = self.prediction
-        lines = [
-            f"log-likelihood      {self.log_likelihood:12.3f}   ({self.ll_per_symbol:.4f} / symbol, perplexity {self.perplexity:.3f})",
-            f"params / AIC / BIC  {self.n_params:5d} / {self.aic:.2f} / {self.bic:.2f}",
-        ]
-        if p:
-            lines.append(
-                f"next-symbol  acc {p['accuracy']:.3f}  P {p['precision_macro']:.3f}  R {p['recall_macro']:.3f}  "
-                f"F1 {p['f1_macro']:.3f}  AUC {p['roc_auc_macro']:.3f}   (N={p['n']})"
-            )
-        for name, b in self.baselines.items():
-            lines.append(
-                f"  baseline {name:<9} acc {b['accuracy']:.3f}  F1 {b['f1_macro']:.3f}  AUC {b['roc_auc_macro']:.3f}  "
-                f"LL/sym {b['ll_per_symbol']:.4f}"
-            )
-        if self.states:
-            lines.append(f"state occupancy     {np.round(self.states['occupancy'], 3).tolist()}")
-            lines.append(f"mean dwell (bins)   {np.round(self.states['mean_dwell'], 2).tolist()}")
-        return "\n".join(lines)
+        return "\n".join(f"{name} {value}" for name, value in self.metrics().items())
+
+
+@dataclass
+class LocalEvaluation(Evaluation):
+    """Scores for one observation sequence. Every field here is also defined on a collection by pooling the sequences."""
+    log_likelihood: float                 # log P(O | model) for this sequence
+    ll_per_symbol: float                  # log_likelihood / n_symbols
+    perplexity: float                     # exp(-ll_per_symbol)
+    # prediction: dict[str, Any] = field(default_factory=dict)  # one-step-ahead metrics on this sequence
+    # states: dict[str, Any] = field(default_factory=dict)      # viterbi occupancy + dwell on this sequence
+
+
+@dataclass
+class GlobalEvaluation(Evaluation):
+    """The same scores on every sequence, pooled. Likelihood is the mean across sequences, and the per-symbol rate is the total / total symbols.
+    AIC, BIC, and baselines have no single-sequence version: they describe the model on the whole collection."""
+    log_likelihood: float                 # mean of the per-sequence log-likelihoods
+    ll_per_symbol: float                  # total log-likelihood / n_symbols
+    perplexity: float
+    aic: float                            # 2k - 2 LL   (lower is better)
+    bic: float                            # k ln(N) - 2 LL (lower is better)
+    # prediction: dict[str, Any] = field(default_factory=dict)       # one-step-ahead metrics pooled over every sequence
+    # baselines: dict[str, dict] = field(default_factory=dict)       # marginal / bigram, fit on the train sequences
+    # states: dict[str, Any] = field(default_factory=dict)           # viterbi occupancy + dwell pooled over every path
+    # locals: list[LocalEvaluation] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- evaluator
 
 class Evaluator:
     """
-    evaluate()           -> float, mean held-in log-likelihood per symbol (keeps the Orchestrator contract).
-    evaluate_full()      -> Evaluation, all metrics on the given observations.
-    cross_validate()     -> held-out scores: fit a fresh model on train sessions, score on test sessions.
-    compare_models()     -> AIC/BIC/held-out LL for several n (and anything else you vary), for the ablation.
+    log_likelihood()                     -> float, log P(one sequence | model). The helper both evaluations use.
+    evaluate() / evaluate_from_single_observation() -> LocalEvaluation for one sequence.
+    evaluate_from_all_observations()     -> GlobalEvaluation, the local scores pooled over every sequence.
+    evaluate_full()                      -> same global evaluation. Baselines use sequences with testing=False.
+    cross_validate()                     -> held-out scores: fit a fresh model on train sessions, score on test sessions.
+    compare_models()                     -> AIC/BIC/held-out LL for several n (and anything else you vary), for the ablation.
     """
 
     # ---- core scoring -----------------------------------------------------
 
     @staticmethod
-    def log_likelihood(observations: Observation | list[Observation], result: Result) -> float:
+    def log_likelihood(observation: Observation | list[Observation], result: Result) -> float:
+        sequences = observation if isinstance(observation, list) else [observation]
         total = 0.0
-        for o in _as_list(observations):
-            seq = _symbols(o)
-            if seq.size:
-                total += float(np.log(_forward(seq, result.A, result.B, _pi(result))[1]).sum())
+        n = result.A.shape[0]
+        for obs in sequences:
+            seq = np.asarray(obs.observations, dtype=int)
+            if seq.size == 0:
+                continue
+            _, c = AlgorithmSolver.forward(result.A, result.B, result.pi, seq, n)
+            total += float(np.log(c).sum())
         return total
 
     @staticmethod
@@ -182,54 +154,82 @@ class Evaluator:
         n, d = result.B.shape
         return n * (n - 1) + n * (d - 1) + (n - 1)
 
-    def evaluate(self, observations: Observation | list[Observation], results: Result) -> float:
-        obs = _as_list(observations)
-        n = sum(_symbols(o).size for o in obs)
-        return self.log_likelihood(obs, results) / max(n, 1)
+    # Evaluate locally from one observation how the result matches the observation
+    def evaluate_from_single_observation(self, observation: Observation, result: Result) -> LocalEvaluation:
+        ll = self.log_likelihood(observation, result)
+        n_symbols = len(observation.observations)
+        ll_per = ll / n_symbols if n_symbols else float("nan")
+        return LocalEvaluation(
+            log_likelihood=ll,
+            ll_per_symbol=ll_per,
+            perplexity=float(np.exp(-ll_per)) if n_symbols else float("nan"),
+        )
+
+    # Evaluate globally from all observations, how well the results perform on everything
+    def evaluate_from_all_observations(self, observations: list[Observation], result: Result) -> GlobalEvaluation:
+        counted = [observation for observation in observations if len(observation.observations)]
+        n = sum(len(observation.observations) for observation in counted)
+        total = 0.0
+        for observation in counted:
+            total += self.log_likelihood(observation, result)
+        ll_per = total / n if n else float("nan")
+        mean = total / len(counted) if counted else float("nan")
+        k = self.n_params(result)
+        return GlobalEvaluation(
+            log_likelihood=mean,
+            ll_per_symbol=ll_per,
+            perplexity=float(np.exp(-ll_per)) if n else float("nan"),
+            aic=(2 * k - 2 * total) if n else float("nan"),
+            bic=(k * np.log(n) - 2 * total) if n else float("nan"),
+        )
 
     def evaluate_full(
         self,
         observations: Observation | list[Observation],
         results: Result,
-        train: Optional[Observation | list[Observation]] = None,
-    ) -> Evaluation:
+    ) -> GlobalEvaluation:
         """
-        observations: what to score. train: what the model was fit on (used for the baselines and BIC's N);
-        defaults to `observations` (then everything is in-sample; use cross_validate for honest numbers).
+        observations: sequences to score. testing=False marks a training sequence, used to fit the baselines.
+        testing=True marks a sequence to score. If none are marked testing, every sequence is scored in-sample.
         """
-        obs = [o for o in _as_list(observations) if _symbols(o).size]
-        train_obs = [o for o in _as_list(train if train is not None else observations) if _symbols(o).size]
-        A, B, pi = results.A, results.B, _pi(results)
-        d = B.shape[1]
+        obs_in = observations if isinstance(observations, list) else [observations]
+        obs_in = [o for o in obs_in if len(o.observations)]
+        # train_obs = [o for o in obs_in if not o.testing]
+        held_out = [o for o in obs_in if o.testing]
+        obs = held_out if held_out else obs_in
+        # A, B, pi = results.A, results.B, results.pi
+        # d = B.shape[1]
 
         ll = self.log_likelihood(obs, results)
-        N = sum(_symbols(o).size for o in obs)
+        N = sum(len(o.observations) for o in obs)
         k = self.n_params(results)
 
         # one-step-ahead prediction: P(o_{t+1}=j | o_1..t) = filtered_alpha_t @ A @ B[:, j]
-        y, probs = [], []
-        for o in obs:
-            seq = _symbols(o)
-            if seq.size < 2:
-                continue
-            alpha, _ = _forward(seq, A, B, pi)
-            y.append(seq[1:])
-            probs.append((alpha[:-1] @ A) @ B)
-        y = np.concatenate(y) if y else np.array([], dtype=int)
-        probs = np.vstack(probs) if probs else np.zeros((0, d))
+        # y, probs = [], []
+        # for o in obs:
+        #     seq = np.asarray(o.observations, dtype=int)
+        #     if seq.size < 2:
+        #         continue
+        #     alpha, _ = AlgorithmSolver.forward(A, B, pi, seq, A.shape[0])
+        #     y.append(seq[1:])
+        #     probs.append((alpha[:-1] @ A) @ B)
+        # y = np.concatenate(y) if y else np.array([], dtype=int)
+        # probs = np.vstack(probs) if probs else np.zeros((0, d))
+        #
+        # prediction = {**classification_metrics(y, probs), "n": int(len(y))} if len(y) else {}
+        # baselines = self._baselines(train_obs, obs, d)
+        #
+        # # state decoding
+        # n = A.shape[0]
+        # paths = [AlgorithmSolver.viterbi(A, B, pi, np.asarray(o.observations, dtype=int), n) for o in obs]
+        # states = self._state_stats(paths, A.shape[0])
 
-        prediction = {**classification_metrics(y, probs), "n": int(len(y))} if len(y) else {}
-        baselines = self._baselines(train_obs, obs, d)
-
-        # state decoding
-        paths = [viterbi(_symbols(o), A, B, pi) for o in obs]
-        states = self._state_stats(paths, A.shape[0])
-
-        return Evaluation(
-            log_likelihood=ll, n_symbols=N, ll_per_symbol=ll / max(N, 1),
-            perplexity=float(np.exp(-ll / max(N, 1))), n_params=k,
+        return GlobalEvaluation(
+            log_likelihood=ll / max(len(obs), 1),
+            ll_per_symbol=ll / max(N, 1),
+            perplexity=float(np.exp(-ll / max(N, 1))),
             aic=2 * k - 2 * ll, bic=k * np.log(max(N, 1)) - 2 * ll,
-            prediction=prediction, baselines=baselines, states=states,
+            # prediction=prediction, baselines=baselines, states=states,
         )
 
     # ---- baselines & state stats -----------------------------------------
@@ -242,7 +242,7 @@ class Evaluator:
         counts = np.full(d, alpha)
         bi = np.full((d, d), alpha)
         for o in train:
-            s = _symbols(o)
+            s = np.asarray(o.observations, dtype=int)
             np.add.at(counts, s, 1)
             if s.size > 1:
                 np.add.at(bi, (s[:-1], s[1:]), 1)
@@ -251,7 +251,7 @@ class Evaluator:
 
         ys, pm, pb, ll_m, ll_b, n_ll = [], [], [], 0.0, 0.0, 0
         for o in test:
-            s = _symbols(o)
+            s = np.asarray(o.observations, dtype=int)
             if s.size < 2:
                 continue
             ys.append(s[1:])
@@ -301,7 +301,7 @@ class Evaluator:
         Reports held-out LL/symbol (the generalization number) next to the train LL/symbol of each fold;
         a large gap means overfitting.
         """
-        sessions = [o for o in observations if _symbols(o).size]
+        sessions = [o for o in observations if len(o.observations)]
         if len(sessions) < 2:
             raise ValueError("Need at least 2 sessions for cross-validation.")
         k = min(k, len(sessions))
@@ -312,14 +312,14 @@ class Evaluator:
             test = [sessions[i] for i in f]
             train = [sessions[i] for i in idx if i not in set(f)]
             res = solve(train)
-            ev = self.evaluate_full(test, res, train=train)
+            ev = self.evaluate_full(test, res)
             rows.append(dict(
-                train_ll_per_symbol=self.evaluate(train, res),
+                train_ll_per_symbol=self.evaluate_from_all_observations(train, res).ll_per_symbol,
                 test_ll_per_symbol=ev.ll_per_symbol,
-                test_accuracy=ev.prediction.get("accuracy", float("nan")),
-                test_f1_macro=ev.prediction.get("f1_macro", float("nan")),
-                test_auc_macro=ev.prediction.get("roc_auc_macro", float("nan")),
-                bigram_ll_per_symbol=ev.baselines.get("bigram", {}).get("ll_per_symbol", float("nan")),
+                # test_accuracy=ev.prediction.get("accuracy", float("nan")),
+                # test_f1_macro=ev.prediction.get("f1_macro", float("nan")),
+                # test_auc_macro=ev.prediction.get("roc_auc_macro", float("nan")),
+                # bigram_ll_per_symbol=ev.baselines.get("bigram", {}).get("ll_per_symbol", float("nan")),
             ))
         keys = rows[0].keys()
         return dict(
@@ -344,16 +344,10 @@ class Evaluator:
             full = self.evaluate_full(observations, res)
             cv = self.cross_validate(observations, solve, k=k, seed=seed)
             table.append(dict(
-                name=name, n_params=full.n_params, train_ll_per_symbol=full.ll_per_symbol,
+                name=name, n_params=self.n_params(res), train_ll_per_symbol=full.ll_per_symbol,
                 aic=full.aic, bic=full.bic,
                 heldout_ll_per_symbol=cv["mean"]["test_ll_per_symbol"],
                 heldout_ll_std=cv["std"]["test_ll_per_symbol"],
             ))
         return table
 
-
-def _pi(result: Result) -> np.ndarray:
-    if result.pi is not None:
-        return np.asarray(result.pi, dtype=float)
-    n = result.A.shape[0]
-    return np.full(n, 1.0 / n)

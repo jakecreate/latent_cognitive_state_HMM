@@ -26,7 +26,9 @@ class ObservationGenerator(DataProcessor):
         self.sec_duration = minimum_duration*60
         self.leftover_thresh = leftover_thresh
         self.n_obs = n_obs
-        self.u_wifi_locs, self.u_actvtys, self.u_phonelocks = self._load_data()
+        self.u_wifi_locs = {}
+        self.u_actvtys = {}
+        self.u_phonelocks = {}
         self.academic_locs = [
             # libraries & dedicated wtudy centers
             "baker-berry",
@@ -85,7 +87,11 @@ class ObservationGenerator(DataProcessor):
         p_locked_df = self.u_phonelocks[user_id]
         return self._generate_oberservations(study_sessions, p_locked_df)
 
-    def generate_observations_encoded(self) -> list[Observation]:
+    def available_user_ids(self) -> list[int]:
+        wifi_dir = Path(self.dir) / "sensing" / "wifi_location"
+        return sorted(int(path.stem.rsplit("_u", 1)[-1]) for path in wifi_dir.glob("wifi_location_u*.csv"))
+
+    def generate_observations_encoded(self, user_id: Optional[int] = None) -> list[Observation]:
         '''
         parameters:
             user_id: values 00 through 60 (though there are missing ones)
@@ -106,9 +112,12 @@ class ObservationGenerator(DataProcessor):
 
 
         obeservations = []
+        user_ids = self.available_user_ids() if user_id is None else [user_id]
         if self.n_obs == 3:
-            for user_id in range(N_USERS):
-                user_obs_prop = self.generate_observations_proportion(user_id)
+            for current_user_id in user_ids:
+                if not self._load_user(current_user_id):
+                    continue
+                user_obs_prop = self.generate_observations_proportion(current_user_id)
                 labels = ["0% activity", "between activity", "100% activity"]
                 for seq_props in user_obs_prop:
                     arr = np.array(seq_props)
@@ -118,12 +127,15 @@ class ObservationGenerator(DataProcessor):
                     mask = np.where((arr != 0) & (arr != 2))[0]
                     if mask.size != 0:
                         arr[mask] = 1
-                    obeservations.append(Observation(np.array(arr.tolist()), self.n_obs, labels, metadata={"user_id": user_id}))
-                return obeservations
+                    obeservations.append(Observation(arr.astype(int), self.n_obs, labels, metadata={"user_id": current_user_id}))
+                self._release_user(current_user_id)
+            return obeservations
 
         labels = ["0% activity", "<= 50% activity", "> 50% activity" , "100% activity"]
-        for user_id in range(N_USERS):
-            user_obs_prop = self.generate_observations_proportion(user_id)
+        for current_user_id in user_ids:
+            if not self._load_user(current_user_id):
+                continue
+            user_obs_prop = self.generate_observations_proportion(current_user_id)
             for seq_props in user_obs_prop:
                 
                 arr = np.array(seq_props)
@@ -142,40 +154,40 @@ class ObservationGenerator(DataProcessor):
                         arr[~is_none & below_half] = 1
                     arr[is_none] = 0
 
-                obeservations.append(Observation(np.array(arr.tolist()), self.n_obs, labels, metadata={"user_id": user_id}))
+                obeservations.append(Observation(arr.astype(int), self.n_obs, labels, metadata={"user_id": current_user_id}))
+            self._release_user(current_user_id)
         return obeservations
 
 
-    def process_data(self) -> list[Observation] :
-        return self.generate_observations_encoded()
+    def process_data(self, user_id: Optional[int] = None) -> list[Observation] :
+        return self.generate_observations_encoded(user_id)
 
-    def _load_data(self):
-        u_wifi_locs = [] 
-        u_actvys = []
-        u_phonelocks = []
-        for i in range(60):
-            try:
-                u_id = i if len(str(i)) > 1 else '0'+str(i)
-                # location df for all students
-                df = pd.read_csv(f'{self.dir}/sensing/wifi_location/wifi_location_u{u_id}.csv', index_col=False)
-                temp = df['location'].str.split('[')
-                proximity, location = temp.str[0], temp.str[1].str[:-1]
-                df['location'] = location.str.replace(';',',').str.strip(' ').str.rstrip(',').astype(str)
-                df['proximity'] = proximity.astype(str)
-                u_wifi_locs.append(df)
-        
-                # activity df for all students
-                u_actvys.append(pd.read_csv(f'{self.dir}/sensing/activity/activity_u{u_id}.csv', index_col=False).rename(
-                    columns={'timestamp': 'time', ' activity inference': 'inference'}
-                ))
-        
-                # phone_lock df for all students
-                u_phonelocks.append(pd.read_csv(f'{self.dir}/sensing/phonelock/phonelock_u{u_id}.csv', index_col=False))
-                
-            except FileNotFoundError:
-                pass # print(f'{u_id} does not exist')
-        
-        return u_wifi_locs, u_actvys, u_phonelocks
+    def _load_user(self, user_id: int) -> bool:
+        if user_id in self.u_wifi_locs:
+            return True
+        u_id = f"{user_id:02d}"
+        try:
+            df = pd.read_csv(f'{self.dir}/sensing/wifi_location/wifi_location_u{u_id}.csv', index_col=False)
+            temp = df['location'].str.split('[')
+            proximity, location = temp.str[0], temp.str[1].str[:-1]
+            df['location'] = location.str.replace(';',',').str.strip(' ').str.rstrip(',').astype(str)
+            df['proximity'] = proximity.astype(str)
+            self.u_wifi_locs[user_id] = df
+            self.u_actvtys[user_id] = pd.read_csv(
+                f'{self.dir}/sensing/activity/activity_u{u_id}.csv', index_col=False
+            ).rename(columns={'timestamp': 'time', ' activity inference': 'inference'})
+            self.u_phonelocks[user_id] = pd.read_csv(
+                f'{self.dir}/sensing/phonelock/phonelock_u{u_id}.csv', index_col=False
+            )
+        except FileNotFoundError:
+            self._release_user(user_id)
+            return False
+        return True
+
+    def _release_user(self, user_id: int) -> None:
+        self.u_wifi_locs.pop(user_id, None)
+        self.u_actvtys.pop(user_id, None)
+        self.u_phonelocks.pop(user_id, None)
 
 
     def _session_filter(self, study_sessions, actvy_df, prop_station=0.8):
@@ -185,7 +197,9 @@ class ObservationGenerator(DataProcessor):
             session_idx = np.where((actvy_df['time'] >= start_time) & (actvy_df['time'] <= end_time))[0]
             session_actvy = actvy_df.iloc[session_idx]
             dist = session_actvy['inference'].value_counts()
-            if dist[0]/dist.sum() >= prop_station:
+            total = dist.sum()
+            stationary = dist.get(0, 0)
+            if total and stationary / total >= prop_station:
                 idx_list.append(i)
     
         return study_sessions[idx_list]
@@ -205,11 +219,15 @@ class ObservationGenerator(DataProcessor):
                 curr_loc = loc
             elif tracker_started and curr_loc not in loc.split(','):
                 # if someone started moving or random wifi change is not an accident
-                if prox == 'near' or curr_loc not in loc_df.iloc[i+1]['location'].split(','):
+                has_next = i + 1 < len(loc_df)
+                next_still_here = has_next and curr_loc in str(loc_df.iloc[i + 1]['location']).split(',')
+                if prox == 'near' or not next_still_here:
                     tracker_started = False
                     e_idx = i - 1
                     study_sessions.append([s_idx, e_idx, loc_df.iloc[s_idx]['time'], loc_df.iloc[e_idx]['time']])
-        
+
+        if not study_sessions:
+            return np.empty((0, 4))
         study_sessions = np.array(study_sessions)
         durations = study_sessions[:, 3] - study_sessions[:, 2]
         study_sessions = study_sessions[np.where(durations >= sec_duration)]
