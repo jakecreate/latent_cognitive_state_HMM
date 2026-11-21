@@ -5,8 +5,8 @@ import math
 from pathlib import Path
 from typing import Optional
 from datetime import datetime
-from solver.data_processor import DataProcessor, Observations
-
+from solver.data_processor import DataProcessor, Observation
+import numpy as np
 
 N_USERS = 60
 
@@ -85,7 +85,7 @@ class ObservationGenerator(DataProcessor):
         p_locked_df = self.u_phonelocks[user_id]
         return self._generate_oberservations(study_sessions, p_locked_df)
 
-    def generate_observations_encoded(self) -> list[Observations]:
+    def generate_observations_encoded(self) -> list[Observation]:
         '''
         parameters:
             user_id: values 00 through 60 (though there are missing ones)
@@ -118,7 +118,7 @@ class ObservationGenerator(DataProcessor):
                     mask = np.where((arr != 0) & (arr != 2))[0]
                     if mask.size != 0:
                         arr[mask] = 1
-                    obeservations.append(Observations(arr.tolist(), self.n_obs, labels, metadata={"user_id": user_id}))
+                    obeservations.append(Observation(np.array(arr.tolist()), self.n_obs, labels, metadata={"user_id": user_id}))
                 return obeservations
 
         labels = ["0% activity", "<= 50% activity", "> 50% activity" , "100% activity"]
@@ -142,11 +142,11 @@ class ObservationGenerator(DataProcessor):
                         arr[~is_none & below_half] = 1
                     arr[is_none] = 0
 
-                obeservations.append(Observations(arr.tolist(), self.n_obs, labels, metadata={"user_id": user_id}))
+                obeservations.append(Observation(np.array(arr.tolist()), self.n_obs, labels, metadata={"user_id": user_id}))
         return obeservations
 
 
-    def process_data(self) -> Observations | list[Observations] :
+    def process_data(self) -> list[Observation] :
         return self.generate_observations_encoded()
 
     def _load_data(self):

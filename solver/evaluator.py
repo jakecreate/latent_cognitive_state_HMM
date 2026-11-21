@@ -18,17 +18,17 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
-from solver.data_processor import Observations
+from solver.data_processor import Observation
 from solver.algorithm_solver import Result
 
 
 # ---------------------------------------------------------------- helpers
 
-def _as_list(observations: Observations | list[Observations]) -> list[Observations]:
+def _as_list(observations: Observation | list[Observation]) -> list[Observation]:
     return observations if isinstance(observations, list) else [observations]
 
 
-def _symbols(obs: Observations) -> np.ndarray:
+def _symbols(obs: Observation) -> np.ndarray:
     return np.rint(np.asarray(obs.observations, dtype=float).ravel()).astype(int)
 
 
@@ -169,7 +169,7 @@ class Evaluator:
     # ---- core scoring -----------------------------------------------------
 
     @staticmethod
-    def log_likelihood(observations: Observations | list[Observations], result: Result) -> float:
+    def log_likelihood(observations: Observation | list[Observation], result: Result) -> float:
         total = 0.0
         for o in _as_list(observations):
             seq = _symbols(o)
@@ -182,16 +182,16 @@ class Evaluator:
         n, d = result.B.shape
         return n * (n - 1) + n * (d - 1) + (n - 1)
 
-    def evaluate(self, observations: Observations | list[Observations], results: Result) -> float:
+    def evaluate(self, observations: Observation | list[Observation], results: Result) -> float:
         obs = _as_list(observations)
         n = sum(_symbols(o).size for o in obs)
         return self.log_likelihood(obs, results) / max(n, 1)
 
     def evaluate_full(
         self,
-        observations: Observations | list[Observations],
+        observations: Observation | list[Observation],
         results: Result,
-        train: Optional[Observations | list[Observations]] = None,
+        train: Optional[Observation | list[Observation]] = None,
     ) -> Evaluation:
         """
         observations: what to score. train: what the model was fit on (used for the baselines and BIC's N);
@@ -235,7 +235,7 @@ class Evaluator:
     # ---- baselines & state stats -----------------------------------------
 
     @staticmethod
-    def _baselines(train: list[Observations], test: list[Observations], d: int) -> dict[str, dict]:
+    def _baselines(train: list[Observation], test: list[Observation], d: int) -> dict[str, dict]:
         """'marginal': predict from symbol frequencies. 'bigram': first-order Markov chain on the observations
         themselves (no hidden state). If the HMM can't beat these, the hidden states aren't adding anything."""
         alpha = 1.0  # Laplace smoothing
@@ -290,8 +290,8 @@ class Evaluator:
 
     def cross_validate(
         self,
-        observations: list[Observations],
-        solve: Callable[[list[Observations]], Result],
+        observations: list[Observation],
+        solve: Callable[[list[Observation]], Result],
         k: int = 5,
         seed: int = 0,
     ) -> dict[str, Any]:
@@ -330,8 +330,8 @@ class Evaluator:
 
     def compare_models(
         self,
-        observations: list[Observations],
-        solvers: dict[str, Callable[[list[Observations]], Result]],
+        observations: list[Observation],
+        solvers: dict[str, Callable[[list[Observation]], Result]],
         k: int = 5,
         seed: int = 0,
     ) -> list[dict[str, Any]]:
