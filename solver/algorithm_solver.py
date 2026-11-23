@@ -55,16 +55,13 @@ class AlgorithmSolver:
 
 
     @staticmethod
-    def backward(A: np.ndarray, B: np.ndarray, pi: np.ndarray, O: np.ndarray, n: int) -> np.ndarray:
-        # backward pass
+    def backward(A: np.ndarray, B: np.ndarray, pi: np.ndarray, O: np.ndarray, n: int, c: np.ndarray) -> np.ndarray:
+        # c is the scale returned by forward
         T = len(O)
         beta = np.zeros((T, n))
-        c = np.zeros(T)  # beta normalizer
-        beta[T - 1] = 1.0 
-        c[T - 1] = beta[T - 1].sum()
+        beta[T - 1] = 1.0
         for t in range(T - 2, -1, -1):
-            beta[t] = A @ (B[:, O[t + 1]] * beta[t + 1]) 
-            c[t] = beta[t].sum()
+            beta[t] = A @ (B[:, O[t + 1]] * beta[t + 1])
             beta[t] /= c[t + 1]
         return beta
 
@@ -109,8 +106,8 @@ class AlgorithmSolver:
         T = len(O)
 
         # --------------- Estep ---------------
-        alpha, _ = self.forward(A, B, pi, O, n)
-        beta = self.backward(A, B, pi, O, n)
+        alpha, c = self.forward(A, B, pi, O, n)
+        beta = self.backward(A, B, pi, O, n, c)
 
         # P(St = i | O1, ... , Ot)
         gamma = alpha * beta

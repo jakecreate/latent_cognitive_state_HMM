@@ -9,23 +9,13 @@ from solver.data_processor import DataProcessor, Observation
 import numpy as np
 
 N_USERS = 60
+SESSION_BOUNDARY = "session boundary"
 
 
 class ObservationGenerator(DataProcessor):
     
-    def __init__(self, dataset_dir, bin_size, minimum_duration, n_obs,stationary_thresh=0.8, leftover_thresh=0.5):
-        '''
-        dataset_dir: relative directory of dataset (do not add / in the end of the dir)
-        bin_size: size of observation unit in minutes
-        minimum_duration: acceptable minimum duration (in mins) for valid observation sequence. (valid academic session)
-        stationary_thresh: acceptable proportion of stationary time over session time
-        '''
-        self.dir = dataset_dir
-        self.bin_size = bin_size
-        self.prop_station = stationary_thresh
-        self.sec_duration = minimum_duration*60
-        self.leftover_thresh = leftover_thresh
-        self.n_obs = n_obs
+    def __init__(self, dataset_dir):
+        super().__init__(dataset_dir)
         self.u_wifi_locs = {}
         self.u_actvtys = {}
         self.u_phonelocks = {}
@@ -91,6 +81,37 @@ class ObservationGenerator(DataProcessor):
         wifi_dir = Path(self.dir) / "sensing" / "wifi_location"
         return sorted(int(path.stem.rsplit("_u", 1)[-1]) for path in wifi_dir.glob("wifi_location_u*.csv"))
 
+    @staticmethod
+    def concatenate_with_session_boundaries(observations: list[Observation]) -> Observation:
+        """Join sessions in order, with one extra symbol between each pair.
+
+        That symbol is the end of one session and the beginning of the next, so the
+        chain does not treat the gap as an activity-to-activity transition.
+        """
+        pieces = []
+        n_sessions = 0
+        boundary = observations[0].dimensions
+        for observation in observations:
+            sequence = np.asarray(observation.observations, dtype=int)
+            if sequence.size == 0:
+                continue
+            if pieces:
+                pieces.append(np.array([boundary], dtype=int))
+            pieces.append(sequence)
+            n_sessions += 1
+        descriptions = list(observations[0].descriptions or [])
+        descriptions.append(SESSION_BOUNDARY)
+        return Observation(
+            observations=np.concatenate(pieces),
+            dimensions=boundary + 1,
+            descriptions=descriptions,
+            metadata={
+                **observations[0].metadata,
+                "n_sessions": n_sessions,
+                "session_boundary": boundary,
+            },
+        )
+
     def generate_observations_encoded(self, user_id: Optional[int] = None) -> list[Observation]:
         '''
         parameters:
@@ -128,7 +149,6 @@ class ObservationGenerator(DataProcessor):
                     if mask.size != 0:
                         arr[mask] = 1
                     obeservations.append(Observation(arr.astype(int), self.n_obs, labels, metadata={"user_id": current_user_id}))
-                self._release_user(current_user_id)
             return obeservations
 
         labels = ["0% activity", "<= 50% activity", "> 50% activity" , "100% activity"]
@@ -155,12 +175,97 @@ class ObservationGenerator(DataProcessor):
                     arr[is_none] = 0
 
                 obeservations.append(Observation(arr.astype(int), self.n_obs, labels, metadata={"user_id": current_user_id}))
-            self._release_user(current_user_id)
         return obeservations
 
 
-    def process_data(self, user_id: Optional[int] = None) -> list[Observation] :
+    def process_data(
+        self,
+        user_id: Optional[int] = None,
+        *,
+        n_obs: int,
+        bin_size: int,
+        minimum_duration: int,
+        stationary_thresh: float,
+        leftover_thresh: float,
+    ) -> list[Observation]:
+        self.n_obs = n_obs
+        self.bin_size = bin_size
+        self.sec_duration = minimum_duration * 60
+        self.prop_station = stationary_thresh
+        self.leftover_thresh = leftover_thresh
         return self.generate_observations_encoded(user_id)
+
+    def users(
+        self,
+        user_id: Optional[int] = None,
+        *,
+        n_obs: int,
+        bin_size: int,
+        minimum_duration: int,
+        stationary_thresh: float,
+        leftover_thresh: float,
+    ) -> dict:
+        """One joined sequence per student, and for each student the others as testing sequences."""
+        observations = self.process_data(
+            user_id,
+            n_obs=n_obs,
+            bin_size=bin_size,
+            minimum_duration=minimum_duration,
+            stationary_thresh=stationary_thresh,
+            leftover_thresh=leftover_thresh,
+        )
+        sessions_by_user = {}
+        for observation in observations:
+            sessions_by_user.setdefault(observation.metadata["user_id"], []).append(observation)
+        joined = {
+            current_user_id: self.concatenate_with_session_boundaries(sessions)
+            for current_user_id, sessions in sessions_by_user.items()
+        }
+        splits = {}
+        for current_user_id, training in joined.items():
+            testing = [sequence for other_user_id, sequence in joined.items() if other_user_id != current_user_id]
+            splits[current_user_id] = {"training": training, "testing": testing}
+        return {"users": splits}
+
+    def session_splits(
+        self,
+        train_fraction: float = 0.5,
+        user_id: Optional[int] = None,
+        *,
+        n_obs: int,
+        bin_size: int,
+        minimum_duration: int,
+        stationary_thresh: float,
+        leftover_thresh: float,
+    ) -> dict:
+        """Earlier sessions of each student, joined, are training. The remainder, joined, is testing.
+
+        train_fraction is the share of sessions used for training, so 0.5 is half and 0.75 is three quarters.
+        A student with fewer than two sessions is left out.
+        """
+        observations = self.process_data(
+            user_id,
+            n_obs=n_obs,
+            bin_size=bin_size,
+            minimum_duration=minimum_duration,
+            stationary_thresh=stationary_thresh,
+            leftover_thresh=leftover_thresh,
+        )
+        sessions_by_user = {}
+        for observation in observations:
+            sessions_by_user.setdefault(observation.metadata["user_id"], []).append(observation)
+        splits = {}
+        for current_user_id, sessions in sessions_by_user.items():
+            nonempty = [session for session in sessions if len(session.observations)]
+            if len(nonempty) < 2:
+                continue
+            cut = int(len(nonempty) * train_fraction)
+            cut = min(max(cut, 1), len(nonempty) - 1)
+            splits[current_user_id] = {
+                "training": self.concatenate_with_session_boundaries(nonempty[:cut]),
+                "testing": [self.concatenate_with_session_boundaries(nonempty[cut:])],
+            }
+        return {"users": splits}
 
     def _load_user(self, user_id: int) -> bool:
         if user_id in self.u_wifi_locs:
@@ -303,15 +408,15 @@ class ObservationGenerator(DataProcessor):
 ROOT = Path(__file__).resolve().parents[1]
 
 if __name__ == '__main__':
-    obs_generator = ObservationGenerator(
-        dataset_dir=str(ROOT / "dataset"),
+    obs_generator = ObservationGenerator(dataset_dir=str(ROOT / "dataset"))
+    user_obs_prop = obs_generator.process_data(
+        user_id=2,
+        n_obs=3,
         bin_size=15,
         minimum_duration=30,
-        user_id=2, 
-        n_obs=3
+        stationary_thresh=0.8,
+        leftover_thresh=0.5,
     )
-
-    user_obs_prop = obs_generator.generate_observations_encoded()
     for row in user_obs_prop:
         # each row in an "academic" session broken into the bin size squences
         print(row)

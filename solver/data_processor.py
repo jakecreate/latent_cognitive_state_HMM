@@ -21,7 +21,10 @@ class Observation:
     testing: bool = False # Whether this observation set is purely for testing or training the model. Default is training, we will later designate random choices for testing and evaluating
 
 class DataProcessor:
+    def __init__(self, dataset_dir: str):
+        self.dir = dataset_dir
+
     @abstractmethod
-    def process_data(self) -> list[Observation]:
+    def process_data(self, *args, **kwargs) -> list[Observation]:
         raise NotImplementedError
     
