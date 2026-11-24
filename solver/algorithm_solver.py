@@ -14,18 +14,6 @@ class Result:
     alpha: np.ndarray # Forward run (n,T)
     beta: np.ndarray # Bacwards run (n,T)
 
-    def summary(self) -> str:
-        shown = dict(precision=4, suppress_small=True)
-        return "\n".join([
-            f"n {self.n}",
-            "pi",
-            np.array2string(self.pi, **shown),
-            "A",
-            np.array2string(self.A, **shown),
-            "B",
-            np.array2string(self.B, **shown),
-        ])
-
 
 # Solve using an HMM on a single set of observations
 # Optionally we may pass in a prior set of results to feed as the initial state of the current
@@ -99,34 +87,39 @@ class AlgorithmSolver:
             pi = np.full(n, 1 / n) if result.pi is None else np.asarray(result.pi, float)
 
         # Expected counts, summed over every session on the list
-        pi_count = np.zeros(n) # expected times each state starts a session
         A_count = np.zeros((n, n)) # expected transition
         B_count = np.zeros((n, d)) # expected times state i shows k
 
         T = len(O)
 
-        # --------------- Estep ---------------
+        
+        # forward get alpha, and c[t] = P(o_t | o_1 ... o_{t-1})
         alpha, c = self.forward(A, B, pi, O, n)
         beta = self.backward(A, B, pi, O, n, c)
 
-        # P(St = i | O1, ... , Ot)
+        # P(St = i | O1, ... , OT)
         gamma = alpha * beta
-        gamma /= gamma.sum(axis=1, keepdims=True)
 
-        pi_count += gamma[0]
+        #  Estep 
+        # P(S_1 =i | O1 .... OT)
+        new_pi = gamma[0]
 
         # Add respective switch prob to count
         for t in range(T - 1):
+            # P(St = i, S{t+1} = j,  O1 ... OT)
             xi = np.outer(alpha[t], B[:, O[t + 1]] * beta[t + 1]) * A
+            # P(St = i, S{t+1} = j |  O1 ... OT)
             A_count += xi / xi.sum() # noramlize
 
         # Add respective emission to count
         for k in range(d):
+            # P(Ot = k, St = i|  O1 ... OT) = I(ot, k)P(St = i| O1, ... , OT)
             B_count[:, k] += gamma[O == k].sum(axis=0)
 
-        # --------------- Mstep ---------------
-        new_pi = pi_count / pi_count.sum()  
+        # Mstep
+        # P(St = i, S{t+1} = j |  O1 ... OT) / sum_j P(St = j,  O1 ... OT)
         new_A = A_count / A_count.sum(axis=1, keepdims=True)
+         # P(Ot = k, St = i|  O1 ... OT) = I(ot, k)P(St = i, O1, ... , OT) / sum_j P(St = j,  O1 ... OT) 
         new_B = B_count / B_count.sum(axis=1, keepdims=True)
 
         return Result(A=new_A, B=new_B, pi=new_pi, n=n, alpha=alpha, beta=beta)

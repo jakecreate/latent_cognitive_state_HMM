@@ -22,6 +22,8 @@ FIELDS = [
     "local_log_likelihood",
     "local_ll_per_symbol",
     "local_perplexity",
+    "local_aic",
+    "local_bic",
     "global_log_likelihood",
     "global_ll_per_symbol",
     "global_perplexity",
@@ -163,100 +165,6 @@ class DataAnalyzer:
         self._save(fig, name)
         self.cache.clear()
 
-    def plot_aggregate(self, n_obs: int, n_states: int, name: str, train_fraction=None, title: str | None = None) -> None:
-        """Mean and standard deviation across students at each iteration."""
-        rows = self._selected(n_obs, n_states, train_fraction)
-        if not rows:
-            return
-        metric_names = self._metric_names()
-        iterations = sorted({int(row["iteration"]) for row in rows})
-        fig, axes = plt.subplots(len(metric_names), 2, sharex=True, figsize=(16, 3.6 * len(metric_names)), squeeze=False)
-        for row_index, metric_name in enumerate(metric_names):
-            for column, prefix in enumerate(("local", "global")):
-                ax = axes[row_index, column]
-                field = f"{prefix}_{metric_name}"
-                if field not in FIELDS:
-                    ax.set_visible(False)
-                    continue
-                xs, means, stds = [], [], []
-                for iteration in iterations:
-                    values = np.array([
-                        float(row[field])
-                        for row in rows
-                        if int(row["iteration"]) == iteration and row.get(field, "") != ""
-                    ], dtype=float)
-                    values = values[np.isfinite(values)]
-                    if values.size == 0:
-                        continue
-                    xs.append(iteration)
-                    means.append(float(np.mean(values)))
-                    stds.append(float(np.std(values, ddof=1)) if values.size > 1 else 0.0)
-                if not xs:
-                    ax.set_visible(False)
-                    continue
-                mean = np.array(means)
-                std = np.array(stds)
-                ax.plot(xs, mean, color="C0", linewidth=1.8, label="mean")
-                ax.fill_between(xs, mean - std, mean + std, color="C0", alpha=0.25, label="std")
-                ax.set_title(f"{prefix} {metric_name}  (max {np.max(mean):.6g}, min {np.min(mean):.6g})")
-                ax.set_xlabel("iteration")
-                ax.grid(True, alpha=0.3)
-                if row_index == 0 and column == 0:
-                    ax.legend(fontsize=8)
-        fig.suptitle(title or f"n={n_states}, n_obs={n_obs}. Mean and standard deviation across students.")
-        self._save(fig, name)
-
-    def average_standard_deviation(
-        self,
-        n_obs: int,
-        n_states: int,
-        train_fraction=None,
-        n_iterations: int | None = None,
-    ) -> dict[str, float]:
-        """Mean, across students, of each metric's standard deviation over iterations."""
-        rows = self._selected(n_obs, n_states, train_fraction)
-        fields = [name for name in FIELDS if name.startswith("local_") or name.startswith("global_")]
-        by_user: dict[str, list[dict]] = {}
-        for row in rows:
-            by_user.setdefault(row["user_id"], []).append(row)
-        spread = {field: [] for field in fields}
-        for series_rows in by_user.values():
-            series_rows.sort(key=lambda row: int(row["iteration"]))
-            if n_iterations is not None:
-                series_rows = [row for row in series_rows if int(row["iteration"]) < n_iterations]
-            for field in fields:
-                series = np.array([float(row[field]) for row in series_rows if row.get(field, "") != ""], dtype=float)
-                finite = np.isfinite(series)
-                if series.size and not finite.all():
-                    series = series[:int(np.argmax(~finite))]
-                if series.size < 2:
-                    continue
-                spread[field].append(float(np.std(series, ddof=1)))
-        return {field: float(np.mean(values)) for field, values in spread.items() if values}
-
-    @staticmethod
-    def parameters(row: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return np.array(json.loads(row["A"])), np.array(json.loads(row["B"])), np.array(json.loads(row["pi"]))
-
-    @staticmethod
-    def training_observations(row: dict) -> np.ndarray:
-        return np.array(json.loads(row["observations"]), dtype=int)
-
-    @staticmethod
-    def heldout_observations(row: dict) -> np.ndarray:
-        return np.array(json.loads(row["test_observations"]), dtype=int)
-
-    @staticmethod
-    def viterbi_train(row: dict) -> np.ndarray:
-        return np.array(json.loads(row["viterbi_train"]), dtype=int)
-
-    @staticmethod
-    def viterbi_test(row: dict) -> list[dict]:
-        return [
-            {"user_id": item["user_id"], "path": np.array(item["path"], dtype=int)}
-            for item in json.loads(row["viterbi_test"])
-        ]
-
     @staticmethod
     def viterbi_sequences(result, observations) -> list[dict]:
         sequences = observations if isinstance(observations, list) else [observations]
@@ -306,14 +214,6 @@ class DataAnalyzer:
         for name, value in glob.items():
             row[f"global_{name}"] = value
         return row
-
-    def _selected(self, n_obs: int, n_states: int, train_fraction) -> list[dict]:
-        fraction = None if train_fraction is None else f"{train_fraction:g}"
-        return [
-            row for row in self.read()
-            if int(row["n_obs"]) == n_obs and int(row["n_states"]) == n_states
-            and (fraction is None or row.get("train_fraction", "") == fraction)
-        ]
 
     @staticmethod
     def _metric_names() -> list[str]:

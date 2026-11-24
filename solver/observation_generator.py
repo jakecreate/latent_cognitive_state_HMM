@@ -1,14 +1,10 @@
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 import math
 from pathlib import Path
 from typing import Optional
-from datetime import datetime
 from solver.data_processor import DataProcessor, Observation
-import numpy as np
 
-N_USERS = 60
 SESSION_BOUNDARY = "session boundary"
 
 

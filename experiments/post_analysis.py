@@ -76,7 +76,12 @@ def probabilities(row: dict) -> tuple[float, float]:
     return math.exp(float(row["local_ll_per_symbol"])), math.exp(float(row["global_ll_per_symbol"]))
 
 
-def write_top_results(metrics_path: Path, selections: dict[str, tuple[tuple[int, int], list[dict]]]) -> None:
+def write_top_results(
+    metrics_path: Path,
+    selections: dict[str, tuple[tuple[int, int], list[dict]]],
+    results_name: str | None = "top_results.csv",
+    peaks_name: str | None = "top_peaks.csv",
+) -> None:
     """Copy every iteration of each chosen student at the chosen setting, and add the probability columns."""
     wanted: dict[tuple[str, int, int], list[tuple[str, int, int, float]]] = {}
     for criterion, ((n_obs, n_states), peaks) in selections.items():
@@ -108,20 +113,22 @@ def write_top_results(metrics_path: Path, selections: dict[str, tuple[tuple[int,
     written = []
     for key in sorted(grouped, key=lambda item: (order[item[0]], int(grouped[item][0]["rank"]), int(grouped[item][0]["iteration"]))):
         written.extend(sorted(grouped[key], key=lambda row: int(row["iteration"])))
-    destination = metrics_path.with_name("top_results.csv")
     fieldnames = EXTRA_FIELDS + original
-    with destination.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(written)
-    print(f"saved {destination}  ({len(written)} rows)")
-    peaks = [row for row in written if int(row["is_peak"]) == 1]
-    peak_destination = metrics_path.with_name("top_peaks.csv")
-    with peak_destination.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(peaks)
-    print(f"saved {peak_destination}  ({len(peaks)} rows)")
+    if results_name is not None:
+        destination = metrics_path.with_name(results_name)
+        with destination.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(written)
+        print(f"saved {destination}  ({len(written)} rows)")
+    if peaks_name is not None:
+        peaks = [row for row in written if int(row["is_peak"]) == 1]
+        peak_destination = metrics_path.with_name(peaks_name)
+        with peak_destination.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(peaks)
+        print(f"saved {peak_destination}  ({len(peaks)} rows)")
 
 
 def _setting_curves(scores: list[dict], field: str) -> dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray]]:
@@ -206,6 +213,37 @@ def _save(fig, stem: Path) -> None:
     print(f"saved {stem.with_suffix('.png')}")
 
 
+def write_setting_peaks(directory: Path, scores: list[dict], n_states: int | None = None, n_obs: int | None = None) -> None:
+    """Same peak ranking as top_peaks, restricted to a state count, an observation count, or both."""
+    metrics_path = directory / "metrics.csv"
+    experiment = directory.name
+    chosen = scores
+    if n_states is not None:
+        chosen = [row for row in chosen if row["n_states"] == n_states]
+    if n_obs is not None:
+        chosen = [row for row in chosen if row["n_obs"] == n_obs]
+    label = "_".join(part for part in (None if n_states is None else f"n{n_states}", None if n_obs is None else f"obs{n_obs}") if part)
+    if not chosen:
+        print(f"{experiment}: no rows for {label}")
+        return
+    selections = {}
+    for criterion, field in (("local", "local_ll_per_symbol"), ("global", "global_log_likelihood")):
+        setting = maximal_evaluation(chosen, field)
+        peaks = top_students(chosen, *setting, field)
+        selections[criterion] = (setting, peaks)
+        setting_obs, setting_states = setting
+        print(f"{experiment}  {label}  {criterion}  n={setting_states} n_obs={setting_obs}  students {len(peaks)}")
+        for rank, peak in enumerate(peaks, start=1):
+            shown = peak["local_ll_per_symbol"] if criterion == "local" else peak["global_log_likelihood"]
+            print(f"  {rank}  student {peak['user_id']}  iteration {peak['iteration']}  {field} {shown:.6g}")
+    write_top_results(metrics_path, selections, results_name=None, peaks_name=f"top_peaks_{label}.csv")
+
+
+def write_state_peaks(directory: Path, n_states: int) -> None:
+    """Same peak ranking as top_peaks, restricted to one number of hidden states."""
+    write_setting_peaks(directory, load_scores(directory / "metrics.csv"), n_states=n_states)
+
+
 def analyze(directory: Path) -> None:
     metrics_path = directory / "metrics.csv"
     experiment = directory.name
@@ -232,6 +270,11 @@ def main() -> None:
     directories = [path.parent for path in sorted(RESULTS.glob("*/metrics.csv"))]
     for directory in directories:
         analyze(directory)
+        scores = load_scores(directory / "metrics.csv")
+        write_setting_peaks(directory, scores, n_states=3)
+        write_setting_peaks(directory, scores, n_obs=4)
+        write_setting_peaks(directory, scores, n_states=3, n_obs=4)
+        write_setting_peaks(directory, scores, n_states=4)
 
 
 if __name__ == "__main__":

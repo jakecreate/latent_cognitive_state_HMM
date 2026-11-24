@@ -20,7 +20,7 @@ EXPERIMENT_DIRECTORY = "concatenation_experiment"
 
 
 def train_one_student(task):
-    processor, solver, evaluator, analyzer, state_count, n_obs, identifier, training, testing, n_iterations, train_fraction = task
+    solver, evaluator, analyzer, state_count, n_obs, identifier, training, testing, n_iterations, train_fraction = task
     solver.n = state_count
     result = None
     last_local = None
@@ -62,7 +62,7 @@ def main():
     training = users[user_id]["training"]
     testing = users[user_id]["testing"]
     print(f"n_obs {N_OBS}  student {user_id}")
-    user_id, local, glob = train_one_student((processor, solver, evaluator, analyzer, N, N_OBS, user_id, training, testing, N_ITERATIONS, ""))
+    user_id, local, glob = train_one_student((solver, evaluator, analyzer, N, N_OBS, user_id, training, testing, N_ITERATIONS, ""))
     print(f"finished 1/1  student {user_id}")
     print(f"iteration {N_ITERATIONS - 1:02d}  local   {local.labeled()}")
     print(f"iteration {N_ITERATIONS - 1:02d}  global  {glob.labeled()}")

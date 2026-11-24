@@ -22,7 +22,7 @@ EXPERIMENT_DIRECTORY = "complete_student_analysis"
 
 
 def train_one_student(task):
-    processor, solver, evaluator, analyzer, state_count, n_obs, identifier, training, testing, n_iterations, train_fraction = task
+    solver, evaluator, analyzer, state_count, n_obs, identifier, training, testing, n_iterations, train_fraction = task
     solver.n = state_count
     result = None
     last_local = None
@@ -64,7 +64,7 @@ def main():
         print(f"n_obs {observation_count}  students {len(users)}")
         for state_count in STATE_COUNTS:
             tasks = [
-                (processor, solver, evaluator, analyzer, state_count, observation_count, user_id, split["training"], split["testing"], N_ITERATIONS, "")
+                (solver, evaluator, analyzer, state_count, observation_count, user_id, split["training"], split["testing"], N_ITERATIONS, "")
                 for user_id, split in users.items()
             ]
             workers = min(len(tasks), os.cpu_count() or 1)
