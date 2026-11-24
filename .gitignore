@@ -12,6 +12,15 @@ wheels/
 # Dataset
 dataset/
 
+# Generated experiment output
+results/
+*.csv
+*.pdf
+*.png
+
+# Notebook checkpoints
+.ipynb_checkpoints/
+
 .DS_Store
 .python-version
 .vscode/
